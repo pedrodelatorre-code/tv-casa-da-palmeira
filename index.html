@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Casa da Palmeira · Programação</title>
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Montserrat:wght@500;700;800&display=swap" rel="stylesheet">
+<style>
+  /* =====================================================================
+     TV da Casa da Palmeira
+     A tela é desenhada em 1920x1080 e ampliada/reduzida pra caber em
+     qualquer TV. A programação vem de uma planilha do Google Sheets
+     (aba "Programacao"), relida a cada 5 minutos.
+     ===================================================================== */
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{width:100%;height:100%;background:#0f1130;overflow:hidden;cursor:none}
+  :root{--ouro:#c9b27a;--fundo1:#2b2f6b;--fundo2:#1f2255;--fundo3:#15173d;--faixa:#0f1130}
+
+  #tela{width:1920px;height:1080px;position:absolute;left:50%;top:50%;transform-origin:center;
+        color:#fff;font-family:Montserrat,system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden;
+        background:radial-gradient(ellipse at 50% 30%,var(--fundo1) 0%,var(--fundo2) 55%,var(--fundo3) 100%)}
+  #tela::before{content:"";position:absolute;inset:0;opacity:.2;mix-blend-mode:overlay;pointer-events:none;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='300' height='300'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+    repeating-linear-gradient(45deg,rgba(0,0,0,.16) 0 1px,transparent 1px 4px)}
+  #tela > *{position:relative;z-index:1}
+
+  .rot{font-weight:700;letter-spacing:10px;font-size:26px;color:var(--ouro);text-transform:uppercase}
+  .serif{font-family:'Cormorant Garamond',serif;font-weight:600;letter-spacing:-1.5px;font-variant-numeric:lining-nums}
+
+  .topo{text-align:center;padding-top:62px}
+  .topo h1{font-size:124px;line-height:1;margin-top:16px;font-weight:600}
+
+  .lista{flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 130px;transition:opacity .6s}
+  .lista.saindo{opacity:0}
+  .lin{display:grid;grid-template-columns:170px 400px 1fr;align-items:center;padding:15px 24px;border-bottom:1px solid rgba(201,178,122,.25)}
+  .lin:last-child{border-bottom:0}
+  .lin.mesmo-dia .data{visibility:hidden}
+  .data{display:flex;align-items:center;justify-content:center;width:140px;height:62px;border-radius:12px;background:var(--ouro);color:var(--fundo3);font-weight:800;font-size:28px;text-transform:uppercase}
+  .caixa{display:inline-flex;align-items:center;gap:18px;height:62px;padding:0 24px;border:3px solid var(--ouro);border-radius:12px;font-weight:700;font-size:27px;text-transform:uppercase;letter-spacing:1px}
+  .caixa i{width:3px;height:26px;background:var(--ouro);display:block}
+  .ativ{font-size:50px;line-height:1.05;padding-left:10px}
+  .selo{font-family:Montserrat;font-size:18px;letter-spacing:4px;font-weight:800;color:var(--ouro);margin-bottom:6px;text-transform:uppercase}
+  .local{display:flex;align-items:center;gap:10px;font-family:Montserrat;font-size:24px;font-weight:500;letter-spacing:0;margin-top:6px;opacity:.9}
+  .local svg{width:22px;height:22px;flex:none}
+  .passado{opacity:.4}
+  .hoje{background:rgba(0,0,0,.22);border:3px solid var(--ouro);border-radius:18px;margin:8px -3px}
+  .vazio{text-align:center;font-size:56px;opacity:.85}
+
+  .rodape{border-top:3px solid var(--ouro);background:var(--faixa);height:96px;display:flex;align-items:center;justify-content:center;font-size:26px;letter-spacing:8px;font-weight:700;color:var(--ouro);text-transform:uppercase;position:relative}
+  .pags{position:absolute;right:60px;display:flex;gap:12px}
+  .pags b{width:12px;height:12px;border-radius:50%;background:rgba(201,178,122,.35)}
+  .pags b.on{background:var(--ouro)}
+  .offline{position:absolute;left:60px;font-size:16px;letter-spacing:2px;opacity:.5}
+</style>
+</head>
+<body>
+<div id="tela">
+  <div class="topo"><div class="rot">Programação da semana</div><h1 class="serif" id="periodo">&nbsp;</h1></div>
+  <div class="lista" id="lista"></div>
+  <div class="rodape">Casa da Palmeira<div class="pags" id="pags"></div><div class="offline" id="offline"></div></div>
+</div>
+
+<script>
+/* ---------------- configuração ---------------- */
+const SHEET_ID   = "18YAKySB7JHX1qMHrNVeSqlH1-1ON09jbtOJ4Y0L-zdU";             // ID da planilha do Google Sheets (preenchido na publicação)
+const ABA        = "Programacao";  // aba com a programação
+const POR_PAGINA = 6;              // linhas por tela; passou disso, alterna as telas
+const SEG_PAGINA = 15;             // segundos por tela
+const MIN_RELER  = 5;              // relê a planilha a cada N minutos
+const VIRA_HORA  = 20;             // domingo, a partir dessa hora, mostra a próxima semana
+
+/* Dados de exemplo: usados só quando a página abre com ?demo */
+const DEMO = [
+  ["Data","Horário","Atividade","Tipo","Local","Obs"],
+  ["16/12/2026","19h30","Preparação para o Natal","Recolhimento mensal","Colégio Porto Real, Unidade Feminina",""],
+  ["19/12/2026","8h30","Mutirão de confissão","","",""],
+  ["20/12/2026","16h00","Confraternização com as famílias","","","Começa com a Santa Missa"],
+];
+
+/* ---------------- encaixe na TV ---------------- */
+function encaixar(){
+  const s = Math.min(innerWidth/1920, innerHeight/1080);
+  document.getElementById("tela").style.transform = `translate(-50%,-50%) scale(${s})`;
+}
+addEventListener("resize", encaixar); encaixar();
+
+/* ---------------- leitura ---------------- */
+function lerCSV(txt){
+  const linhas=[]; let lin=[], campo="", aspas=false;
+  for(let i=0;i<txt.length;i++){
+    const c=txt[i];
+    if(aspas){ if(c==='"'){ if(txt[i+1]==='"'){campo+='"';i++;} else aspas=false; } else campo+=c; }
+    else if(c==='"') aspas=true;
+    else if(c===','){ lin.push(campo); campo=""; }
+    else if(c==='\n'){ lin.push(campo); linhas.push(lin); lin=[]; campo=""; }
+    else if(c!=='\r') campo+=c;
+  }
+  if(campo!==""||lin.length){ lin.push(campo); linhas.push(lin); }
+  return linhas;
+}
+
+function hojeZero(){ const d=new Date(); d.setHours(0,0,0,0); return d; }
+// semana corrente, de segunda a domingo
+// domingo a partir de VIRA_HORA a TV já mostra a semana seguinte
+function semana(){
+  const agora=new Date(), ini=hojeZero();
+  if(agora.getDay()===0 && agora.getHours()>=VIRA_HORA) ini.setDate(ini.getDate()+1);
+  else ini.setDate(ini.getDate()-((ini.getDay()+6)%7));
+  const fim=new Date(ini); fim.setDate(fim.getDate()+7); return [ini,fim];
+}
+
+function lerData(v){
+  v=(v||"").trim();
+  let m;
+  if(m=v.match(/^\+(\d+)$/)){ const d=hojeZero(); d.setDate(d.getDate()+ +m[1]); return d; }     // demo
+  if(m=v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/)){ let a=+m[3]; if(a<100)a+=2000; return new Date(a,+m[2]-1,+m[1]); }
+  if(m=v.match(/^(\d{4})-(\d{2})-(\d{2})/)) return new Date(+m[1],+m[2]-1,+m[3]);
+  if(m=v.match(/^(\d{1,2})\/(\d{1,2})$/)){ const h=hojeZero(); let d=new Date(h.getFullYear(),+m[2]-1,+m[1]); if(d<h-180*864e5) d.setFullYear(d.getFullYear()+1); return d; }
+  return null;
+}
+
+function minutos(h){ const m=(h||"").match(/(\d{1,2})\s*[h:]\s*(\d{0,2})/i); return m? (+m[1])*60+(+m[2]||0) : 9999; }
+function horaBonita(h){ const m=(h||"").match(/(\d{1,2})\s*[h:]\s*(\d{0,2})/i); return m? String(+m[1]).padStart(2,"0")+"h"+(m[2]||"00").padStart(2,"0") : (h||""); }
+
+async function buscar(){
+  if(new URLSearchParams(location.search).has("demo")) return DEMO;
+  if(!SHEET_ID) throw new Error("sem planilha");
+  const url=`https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&sheet=${encodeURIComponent(ABA)}&t=${Date.now()}`;
+  const r=await fetch(url,{cache:"no-store"});
+  if(!r.ok) throw new Error("http "+r.status);
+  return lerCSV(await r.text());
+}
+
+function montar(linhas){
+  const cab=(linhas[0]||[]).map(c=>c.trim().toLowerCase());
+  const col=n=>cab.findIndex(c=>c.startsWith(n));
+  const iD=col("data"), iH=col("hor"), iA=col("ativ"), iT=col("tipo"), iL=col("local"), iO=col("obs");
+  const [ini,fim]=semana();
+  return linhas.slice(1).map(l=>({
+      data:lerData(l[iD]), hora:l[iH]||"", ativ:(l[iA]||"").trim(),
+      tipo:iT>=0?(l[iT]||"").trim():"", local:iL>=0?(l[iL]||"").trim():"", obs:iO>=0?(l[iO]||"").trim():""
+    }))
+    .filter(e=>e.data && e.ativ && e.data>=ini && e.data<fim && e.data>=hojeZero())   // dia que passou sai da tela
+    .sort((a,b)=>a.data-b.data || minutos(a.hora)-minutos(b.hora));
+}
+
+/* ---------------- desenho ---------------- */
+const DIA_SEM=["Domingo","Segunda","Terça","Quarta","Quinta","Sexta","Sábado"];
+const MES=["jan","fev","mar","abr","mai","jun","jul","ago","set","out","nov","dez"];
+const MES_LONGO=["janeiro","fevereiro","março","abril","maio","junho","julho","agosto","setembro","outubro","novembro","dezembro"];
+const PINO='<svg viewBox="0 0 24 24" fill="#c9b27a"><path d="M12 2C8 2 5 5 5 9c0 5.2 7 13 7 13s7-7.8 7-13c0-4-3-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>';
+const esc=s=>s.replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+function periodo(){
+  const [a,f]=semana(), b=new Date(f); b.setDate(b.getDate()-1);
+  if(a.getMonth()===b.getMonth()) return `${a.getDate()} a ${b.getDate()} de ${MES_LONGO[b.getMonth()]}`;
+  return `${a.getDate()} de ${MES_LONGO[a.getMonth()]} a ${b.getDate()} de ${MES_LONGO[b.getMonth()]}`;
+}
+
+function linha(e, anterior){
+  const hoje=+e.data===+hojeZero(), passado=e.data<hojeZero();
+  const mesmo=anterior && +anterior.data===+e.data;
+  const selo=[hoje?"Hoje":"", e.tipo].filter(Boolean).join(" · ");
+  return `<div class="lin${hoje?" hoje":""}${passado?" passado":""}${mesmo?" mesmo-dia":""}">
+    <span class="data">${e.data.getDate()} ${MES[e.data.getMonth()]}</span>
+    <span><span class="caixa">${DIA_SEM[e.data.getDay()]}<i></i>${esc(horaBonita(e.hora))}</span></span>
+    <span class="ativ serif">${selo?`<div class="selo">${esc(selo)}</div>`:""}${esc(e.ativ)}${e.local?`<span class="local">${PINO}${esc(e.local)}</span>`:""}${e.obs?`<span class="local">${esc(e.obs)}</span>`:""}</span>
+  </div>`;
+}
+
+let eventos=[], pagina=0, paginas=[[]];
+
+function paginar(){
+  paginas=[];
+  for(let i=0;i<eventos.length;i+=POR_PAGINA) paginas.push(eventos.slice(i,i+POR_PAGINA));
+  if(!paginas.length) paginas=[[]];
+  if(pagina>=paginas.length) pagina=0;
+}
+
+function desenhar(){
+  const lista=document.getElementById("lista");
+  document.getElementById("periodo").textContent = periodo();
+  const p=paginas[pagina];
+  lista.innerHTML = p.length
+    ? p.map((e,i)=>linha(e, i? p[i-1] : null)).join("")
+    : `<div class="vazio serif">Programação em breve</div>`;
+  document.getElementById("pags").innerHTML = paginas.length>1 ? paginas.map((_,i)=>`<b class="${i===pagina?"on":""}"></b>`).join("") : "";
+}
+
+function virarPagina(){
+  if(paginas.length<2) return;
+  const lista=document.getElementById("lista");
+  lista.classList.add("saindo");
+  setTimeout(()=>{ pagina=(pagina+1)%paginas.length; desenhar(); lista.classList.remove("saindo"); },600);
+}
+
+async function atualizar(){
+  let linhas;
+  try{
+    linhas=await buscar();
+    localStorage.setItem("prog", JSON.stringify(linhas));
+    document.getElementById("offline").textContent="";
+  }catch(err){
+    // sem internet ou planilha fora: mostra a última versão boa
+    const salvo=localStorage.getItem("prog");
+    linhas= salvo? JSON.parse(salvo) : [[]];
+    document.getElementById("offline").textContent= salvo? "sem conexão" : "";
+  }
+  eventos=montar(linhas); paginar(); desenhar();
+}
+
+atualizar();
+setInterval(atualizar, MIN_RELER*60*1000);
+setInterval(virarPagina, SEG_PAGINA*1000);
+setTimeout(()=>location.reload(), 6*60*60*1000);   // recarrega de 6 em 6 horas, por segurança
+</script>
+</body>
+</html>
